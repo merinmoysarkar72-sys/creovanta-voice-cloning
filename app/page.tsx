@@ -102,6 +102,7 @@ export default function Home() {
   const [consentType, setConsentType] = useState<"self" | "authorized">("self");
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [transcribingAudio, setTranscribingAudio] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   const [speechText, setSpeechText] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -242,6 +243,36 @@ export default function Home() {
       if (typeof close === "function") close.call(client);
     }
   }
+
+  useEffect(() => {
+    if (!audioFile) {
+      setTranscribingAudio(false);
+      return;
+    }
+    if (!hfAccessToken) {
+      setReferenceTranscript("");
+      setMessage("অডিও আপলোড হয়েছে। স্বয়ংক্রিয় Transcript তৈরির জন্য আগে Hugging Face account connect করুন।");
+      return;
+    }
+    let cancelled = false;
+    setTranscribingAudio(true);
+    setReferenceTranscript("");
+    setMessage("অডিও থেকে স্বয়ংক্রিয় Transcript তৈরি হচ্ছে…");
+    transcribeAudio(audioFile)
+      .then((transcript) => {
+        if (cancelled) return;
+        setReferenceTranscript(transcript);
+        setMessage("Transcript তৈরি হয়েছে। অডিওর সঙ্গে মিলিয়ে দেখে প্রয়োজন হলে সংশোধন করুন।");
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setMessage((error instanceof Error ? error.message : "Transcript তৈরি করা যায়নি।") + " চাইলে Transcript নিজে লিখে দিতে পারবেন।");
+      })
+      .finally(() => {
+        if (!cancelled) setTranscribingAudio(false);
+      });
+    return () => { cancelled = true; };
+  }, [audioFile, hfAccessToken]);
 
   async function updateVoiceProfileStatus(profileId: string, status: "ready" | "failed") {
     if (!supabase || !hfAccessToken) throw new Error("অ্যাকাউন্ট সংযোগ পাওয়া যায়নি।");
@@ -663,17 +694,17 @@ export default function Home() {
           </div>
           <label>Voice Description (required)</label><textarea className="field" rows={2} required value={voiceDescription} onChange={e=>setVoiceDescription(e.target.value)} placeholder="Describe the natural voice style" style={{resize:"vertical",lineHeight:1.6}}/>
           <label htmlFor="voice-audio">Audio sample (WAV, MP3, FLAC, OGG · max 50 MB)</label>
-          <input id="voice-audio" className="field" type="file" accept=".wav,.mp3,.flac,.ogg,.oga,audio/wav,audio/mpeg,audio/flac,audio/ogg" onChange={e=>setAudioFile(e.target.files?.[0] ?? null)}/>
+          <input id="voice-audio" className="field" type="file" accept=".wav,.mp3,.flac,.ogg,.oga,audio/wav,audio/mpeg,audio/flac,audio/ogg" onChange={e=>{setReferenceTranscript("");setAudioFile(e.target.files?.[0] ?? null);}}/>
           <p className="small" style={{marginTop:8,marginBottom:12}}>OmniVoice-এর জন্য ৩–১০ সেকেন্ডের পরিষ্কার বাংলা অডিও দিন। ১০ সেকেন্ডের বেশি হলে ছোট করে কাটুন এবং Transcript-এ শুধু ওই অংশের কথাগুলো লিখুন।</p>
-          <label>Reference Transcript (required)</label>
-          <textarea className="field" rows={3} required value={referenceTranscript} onChange={e=>setReferenceTranscript(e.target.value)} placeholder="অডিওতে যা বলা হয়েছে ঠিক সেটাই এখানে লিখুন…" style={{resize:"vertical",lineHeight:1.7}}/>
+          <label>Reference Transcript {transcribingAudio ? "(স্বয়ংক্রিয়ভাবে তৈরি হচ্ছে…)" : "(স্বয়ংক্রিয়, সম্পাদনাযোগ্য)"}</label>
+          <textarea className="field" rows={3} required disabled={transcribingAudio} value={referenceTranscript} onChange={e=>setReferenceTranscript(e.target.value)} placeholder="অডিওতে যা বলা হয়েছে ঠিক সেটাই এখানে লিখুন…" style={{resize:"vertical",lineHeight:1.7}}/>
           <p className="small" style={{marginTop:6,marginBottom:12}}>অডিওতে বলা কথাগুলো হুবহু লিখুন। ভুল বা অসম্পূর্ণ Transcript হলে কণ্ঠের মিল কমতে পারে।</p>
           <p className="small" style={{margin:"12px 0 8px"}}>গুরুত্বপূর্ণ: voice cloning-এর জন্য নমুনা অডিও ও আপনার দেওয়া Transcript Hugging Face-এর OmniVoice speech processing service-এ পাঠানো হবে। বাইরের service-এর retention Creovanta সরাসরি নিয়ন্ত্রণ করে না.</p>
           <label style={{display:"flex",alignItems:"flex-start",gap:10,margin:"10px 0 18px",lineHeight:1.5}}>
             <input type="checkbox" checked={consentAccepted} onChange={e=>setConsentAccepted(e.target.checked)} style={{marginTop:3}}/>
             আমি নিশ্চিত করছি এটি আমার নিজের কণ্ঠ অথবা কণ্ঠের মালিকের স্পষ্ট অনুমতি আছে। আমি নমুনা অডিও ও আমার দেওয়া Transcript voice cloning-এর জন্য পাঠাতে সম্মত.
           </label>
-          <button className="btn" style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:9}} onClick={uploadVoice} disabled={busy}><UploadCloud size={17}/>{busy ? "OmniVoice-এ Voice Clone চলছে…" : "Voice Clone"}</button>
+          <button className="btn" style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"center",gap:9}} onClick={uploadVoice} disabled={busy || transcribingAudio || !referenceTranscript.trim()}><UploadCloud size={17}/>{transcribingAudio ? "Transcript তৈরি হচ্ছে…" : busy ? "OmniVoice-এ Voice Clone চলছে…" : "Voice Clone"}</button>
           {message && <div className="status" role="status" aria-live="polite" style={{marginTop:12,whiteSpace:"pre-wrap"}}>{message}</div>}
           <div style={{marginTop:28,borderTop:"1px solid #293044",paddingTop:22}}>
             <h3 style={{fontSize:20,letterSpacing:"-.5px"}}>Creovanta বাংলা Text-to-Speech</h3>
